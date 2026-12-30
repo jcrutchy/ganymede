@@ -580,6 +580,24 @@
   }
 
   let texJupiter = createJupiterTexture();
+
+  function loadJupiterTexture(url) {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = 2048;
+      c.height = 1024;
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      texJupiter = makeTextureFromCanvas(c);
+    };
+    img.src = url;
+  }
+  
+  loadJupiterTexture('./assets/jupiter_map.jpg');
+  // Or direct URL:
+  // loadJupiterTexture('https://upload.wikimedia.org/wikipedia/commons/1/1e/Jupiter_Cylindrical_Map_-_Dec_2000_PIA07782.jpg');
+
   const texGrating = createGratingTexture();
 
   // =========================================================================
