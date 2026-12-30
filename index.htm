@@ -1,0 +1,1481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ganymede Greenhouse — Vanilla WebGL Prototype</title>
+<style>
+  :root {
+    --bg: #05080f;
+    --panel: rgba(10, 18, 28, 0.78);
+    --border: rgba(110, 210, 255, 0.28);
+    --accent: #6ce5ff;
+    --accent2: #ff79c6;
+    --green: #69f0ae;
+    --amber: #ffd166;
+    --text: #e6f2f8;
+    --muted: #8ea6b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+  canvas#gl {
+    display: block; width: 100vw; height: 100vh; cursor: crosshair;
+  }
+
+  /* Minimal Sci-Fi HUD */
+  #hud { position: fixed; inset: 0; pointer-events: none; display: none; }
+
+  #crosshair {
+    position: fixed; left: 50%; top: 50%;
+    width: 8px; height: 8px; margin: -4px 0 0 -4px;
+    border: 1.5px solid rgba(255,255,255,0.75); border-radius: 50%;
+    transition: transform 0.12s ease, border-color 0.12s ease;
+  }
+  #crosshair.active {
+    transform: scale(1.6); border-color: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(8px);
+    border-radius: 8px;
+    padding: 12px 14px;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.45);
+  }
+
+  #objectives {
+    position: fixed; top: 18px; left: 18px; width: 290px;
+    font-size: 12.5px; line-height: 1.5;
+  }
+  #objectives h3 {
+    font-size: 11px; letter-spacing: 1.6px; text-transform: uppercase;
+    color: var(--accent); margin-bottom: 8px;
+  }
+  .obj-item { display: flex; gap: 8px; color: var(--muted); margin: 3px 0; }
+  .obj-item.done { color: var(--green); text-decoration: line-through; opacity: 0.78; }
+
+  #env-strip {
+    position: fixed; top: 18px; right: 18px;
+    display: flex; gap: 14px; font-size: 12px;
+  }
+  .stat { text-align: right; }
+  .stat span { display: block; font-size: 10px; letter-spacing: 1px; color: var(--muted); }
+  .stat strong { font-size: 13px; color: var(--text); font-weight: 600; }
+
+  #inspect-card {
+    position: fixed; right: 18px; bottom: 84px; width: 265px;
+    display: none; font-size: 12.5px;
+  }
+  #inspect-card h4 {
+    font-size: 11px; letter-spacing: 1.5px; color: var(--accent);
+    border-bottom: 1px solid var(--border); padding-bottom: 6px; margin-bottom: 8px;
+  }
+  .row { display: flex; justify-content: space-between; margin: 4px 0; }
+  .bar-bg {
+    height: 4px; background: rgba(255,255,255,0.1); border-radius: 2px;
+    margin-bottom: 6px; overflow: hidden;
+  }
+  .bar-fill { height: 100%; background: var(--accent); transition: width 0.2s; }
+
+  #prompt-hint {
+    position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%);
+    padding: 6px 14px; font-size: 12.5px; letter-spacing: 0.5px;
+    display: none; color: #fff;
+  }
+
+  #hotbar {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    display: flex; gap: 8px; padding: 8px;
+  }
+  .slot {
+    padding: 7px 12px; border-radius: 6px; font-size: 12px;
+    border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04);
+    color: var(--muted); display: flex; align-items: center; gap: 6px;
+  }
+  .slot.selected {
+    border-color: var(--accent); color: #fff;
+    background: rgba(108, 229, 255, 0.16);
+    box-shadow: 0 0 12px rgba(108, 229, 255, 0.22);
+  }
+  .slot kbd {
+    font-size: 10px; padding: 1px 5px; border-radius: 3px;
+    background: rgba(255,255,255,0.12); color: #fff;
+  }
+
+  #toast {
+    position: fixed; top: 82px; left: 50%; transform: translateX(-50%);
+    padding: 8px 16px; font-size: 13px; color: var(--green);
+    opacity: 0; transition: opacity 0.35s ease;
+  }
+  #toast.show { opacity: 1; }
+
+  /* Overlays: Title / Pause / Environmental Terminal */
+  .overlay {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 50% 35%, rgba(16, 28, 44, 0.72), rgba(4, 7, 13, 0.92));
+    z-index: 20;
+  }
+  .overlay.hidden { display: none; }
+  .modal {
+    width: min(560px, 92vw); padding: 28px 30px;
+    background: rgba(10, 17, 27, 0.94);
+    border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.7);
+  }
+  .modal h1 {
+    font-size: 24px; letter-spacing: 2px; font-weight: 600;
+    color: #fff; margin-bottom: 6px;
+  }
+  .subtitle {
+    color: var(--accent); font-size: 12px; letter-spacing: 2px;
+    text-transform: uppercase; margin-bottom: 16px;
+  }
+  .modal p { color: var(--muted); font-size: 14px; line-height: 1.6; margin-bottom: 16px; }
+  .controls-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px;
+    font-size: 13px; color: #cbd8e3; margin-bottom: 20px;
+    padding: 12px; background: rgba(255,255,255,0.03); border-radius: 8px;
+  }
+  .btn {
+    background: linear-gradient(135deg, #2794b8, #1c6a8d);
+    color: #fff; border: 1px solid var(--accent);
+    padding: 10px 20px; border-radius: 6px; cursor: pointer;
+    font-size: 13px; letter-spacing: 1px; text-transform: uppercase;
+  }
+  .btn:hover { filter: brightness(1.15); }
+  .btn-secondary {
+    background: rgba(255,255,255,0.06); border-color: var(--border); margin-left: 8px;
+  }
+
+  /* Terminal UI */
+  .term-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 18px;
+  }
+  .term-readout {
+    padding: 10px; border-radius: 6px; background: rgba(0, 20, 32, 0.7);
+    border: 1px solid rgba(108, 229, 255, 0.16); font-size: 12.5px;
+  }
+  .term-readout span { color: var(--muted); font-size: 11px; display: block; }
+  .term-readout strong { color: var(--green); font-size: 15px; }
+  .slider-row { margin: 10px 0; font-size: 13px; }
+  .slider-row label { display: flex; justify-content: space-between; margin-bottom: 4px; }
+  .slider-row input[type=range] { width: 100%; accent-color: var(--accent); }
+  .term-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; align-items: center; }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+
+<canvas id="gl"></canvas>
+
+<div id="hud">
+  <div id="crosshair"></div>
+
+  <div id="objectives" class="panel">
+    <h3>Station Log — Ganymede Dome 04</h3>
+    <div id="obj-list"></div>
+  </div>
+
+  <div id="env-strip" class="panel">
+    <div class="stat"><span>TEMP</span><strong id="hud-temp">22°C</strong></div>
+    <div class="stat"><span>HUMIDITY</span><strong id="hud-hum">65%</strong></div>
+    <div class="stat"><span>O₂ / PRESS</span><strong>21% · 101 kPa</strong></div>
+    <div class="stat"><span>HARVESTED</span><strong id="hud-harvest">0</strong></div>
+    <div class="stat"><span>JUPITER</span><strong id="hud-scale">Cinematic</strong></div>
+  </div>
+
+  <div id="inspect-card" class="panel">
+    <h4 id="bay-title">HYDROPONIC BAY</h4>
+    <div id="bay-body"></div>
+  </div>
+
+  <div id="prompt-hint" class="panel"></div>
+  <div id="toast" class="panel"></div>
+
+  <div id="hotbar" class="panel">
+    <div class="slot selected" data-slot="0"><kbd>1</kbd> Lettuce</div>
+    <div class="slot" data-slot="1"><kbd>2</kbd> Tomato</div>
+    <div class="slot" data-slot="2"><kbd>3</kbd> Strawberry</div>
+    <div class="slot" data-slot="3"><kbd>4</kbd> Water</div>
+    <div class="slot" data-slot="4"><kbd>5</kbd> Nutrients</div>
+  </div>
+</div>
+
+<!-- Start / Pause Overlay -->
+<div id="start-overlay" class="overlay">
+  <div class="modal">
+    <div class="subtitle">Jovian System · Agricultural Sector</div>
+    <h1>GANYMEDE GREENHOUSE</h1>
+    <p>
+      Welcome to Agricultural Dome 04. Tend your hydroponic bays, balance environmental
+      systems, and watch freighters drift beneath Jupiter's cloud bands.
+    </p>
+    <div class="controls-grid">
+      <div><strong>W A S D</strong> — Walk</div>
+      <div><strong>Mouse</strong> — Look (Click or Drag)</div>
+      <div><strong>Shift</strong> — Walk Faster</div>
+      <div><strong>E</strong> — Interact / Sit / Harvest</div>
+      <div><strong>1 – 5</strong> — Select Seeds & Tools</div>
+      <div><strong>Left Click</strong> — Use Selected Tool</div>
+      <div><strong>V</strong> — Toggle Jupiter Scale</div>
+      <div><strong>M / Esc</strong> — Mute Audio / Menu</div>
+    </div>
+    <button class="btn" id="btn-enter">Enter Dome</button>
+    <button class="btn btn-secondary" id="btn-mute-start">Audio: On</button>
+  </div>
+</div>
+
+<!-- Environmental Control Terminal Overlay -->
+<div id="terminal-overlay" class="overlay hidden">
+  <div class="modal">
+    <div class="subtitle">Environmental &amp; Optical Control</div>
+    <h1>DOME 04 TERMINAL</h1>
+
+    <div class="term-grid">
+      <div class="term-readout"><span>INTERNAL O₂ / PRESSURE</span><strong>21.0% · 101.3 kPa</strong></div>
+      <div class="term-readout"><span>WATER / NUTRIENT RESERVES</span><strong id="t-res">86% · 74%</strong></div>
+      <div class="term-readout"><span>REACTOR POWER</span><strong>94% Nominal</strong></div>
+      <div class="term-readout"><span>JUPITER VIEWPORT MODE</span><strong id="t-jup">Cinematic Scale</strong></div>
+    </div>
+
+    <div class="slider-row">
+      <label><span>Internal Temperature</span><span id="val-temp">22°C</span></label>
+      <input id="sl-temp" type="range" min="16" max="30" value="22" />
+    </div>
+    <div class="slider-row">
+      <label><span>Relative Humidity</span><span id="val-hum">65%</span></label>
+      <input id="sl-hum" type="range" min="35" max="90" value="65" />
+    </div>
+    <div class="slider-row">
+      <label><span>LED Grow Light Intensity</span><span id="val-light">75%</span></label>
+      <input id="sl-light" type="range" min="20" max="100" value="75" />
+    </div>
+    <div class="slider-row">
+      <label><span>Auto-Irrigation Flow</span><span id="val-irr">35%</span></label>
+      <input id="sl-irr" type="range" min="0" max="100" value="35" />
+    </div>
+
+    <div class="term-actions">
+      <button class="btn" id="btn-scale">Toggle Jupiter Scale</button>
+      <label class="btn btn-secondary" for="nasa-file">Load NASA Jupiter Map</label>
+      <input id="nasa-file" type="file" accept="image/*" />
+      <button class="btn btn-secondary" id="btn-nasa-api">Fetch NASA Image</button>
+      <button class="btn btn-secondary" id="btn-close-term">Close [Esc]</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // 1. MINIMAL MATRIX MATH (Column-Major Float32Array)
+  // =========================================================================
+  function mat4Identity() {
+    const m = new Float32Array(16);
+    m[0] = m[5] = m[10] = m[15] = 1;
+    return m;
+  }
+
+  function mat4Multiply(a, b) {
+    const out = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        out[c * 4 + r] =
+          a[r] * b[c * 4] +
+          a[4 + r] * b[c * 4 + 1] +
+          a[8 + r] * b[c * 4 + 2] +
+          a[12 + r] * b[c * 4 + 3];
+      }
+    }
+    return out;
+  }
+
+  function mat4Perspective(fovy, aspect, near, far) {
+    const f = 1 / Math.tan(fovy / 2);
+    const nf = 1 / (near - far);
+    const m = new Float32Array(16);
+    m[0] = f / aspect;
+    m[5] = f;
+    m[10] = (far + near) * nf;
+    m[11] = -1;
+    m[14] = 2 * far * near * nf;
+    return m;
+  }
+
+  function mat4LookAt(eye, center, up) {
+    let zx = eye[0] - center[0], zy = eye[1] - center[1], zz = eye[2] - center[2];
+    let len = Math.hypot(zx, zy, zz) || 1;
+    zx /= len; zy /= len; zz /= len;
+
+    let xx = up[1] * zz - up[2] * zy;
+    let xy = up[2] * zx - up[0] * zz;
+    let xz = up[0] * zy - up[1] * zx;
+    len = Math.hypot(xx, xy, xz) || 1;
+    xx /= len; xy /= len; xz /= len;
+
+    const yx = zy * xz - zz * xy;
+    const yy = zz * xx - zx * xz;
+    const yz = zx * xy - zy * xx;
+
+    const m = new Float32Array(16);
+    m[0] = xx; m[1] = yx; m[2] = zx; m[3] = 0;
+    m[4] = xy; m[5] = yy; m[6] = zy; m[7] = 0;
+    m[8] = xz; m[9] = yz; m[10] = zz; m[11] = 0;
+    m[12] = -(xx * eye[0] + xy * eye[1] + xz * eye[2]);
+    m[13] = -(yx * eye[0] + yy * eye[1] + yz * eye[2]);
+    m[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
+    m[15] = 1;
+    return m;
+  }
+
+  function mat4Model(tx, ty, tz, rx, ry, rz, sx, sy, sz) {
+    const m = mat4Identity();
+    m[12] = tx; m[13] = ty; m[14] = tz;
+    let out = m;
+    if (ry) {
+      const c = Math.cos(ry), s = Math.sin(ry), r = mat4Identity();
+      r[0] = c; r[2] = -s; r[8] = s; r[10] = c;
+      out = mat4Multiply(out, r);
+    }
+    if (rx) {
+      const c = Math.cos(rx), s = Math.sin(rx), r = mat4Identity();
+      r[5] = c; r[6] = s; r[9] = -s; r[10] = c;
+      out = mat4Multiply(out, r);
+    }
+    if (rz) {
+      const c = Math.cos(rz), s = Math.sin(rz), r = mat4Identity();
+      r[0] = c; r[1] = s; r[4] = -s; r[5] = c;
+      out = mat4Multiply(out, r);
+    }
+    if (sx !== 1 || sy !== 1 || sz !== 1) {
+      const sc = mat4Identity();
+      sc[0] = sx; sc[5] = sy; sc[10] = sz;
+      out = mat4Multiply(out, sc);
+    }
+    return out;
+  }
+
+  // =========================================================================
+  // 2. WEBGL SETUP & SHADERS
+  // =========================================================================
+  const canvas = document.getElementById('gl');
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
+  if (!gl) {
+    alert('WebGL is required to run Ganymede Greenhouse.');
+    return;
+  }
+
+  const VS_SRC = `
+    attribute vec3 aPos;
+    attribute vec3 aNorm;
+    attribute vec2 aUv;
+    attribute vec3 aCol;
+    uniform mat4 uProj, uView, uModel;
+    varying vec3 vWorldPos;
+    varying vec3 vNorm;
+    varying vec2 vUv;
+    varying vec3 vCol;
+    void main() {
+      vec4 wp = uModel * vec4(aPos, 1.0);
+      vWorldPos = wp.xyz;
+      vNorm = normalize(mat3(uModel) * aNorm);
+      vUv = aUv;
+      vCol = aCol;
+      gl_Position = uProj * uView * wp;
+      gl_PointSize = 2.4;
+    }
+  `;
+
+  const FS_SRC = `
+    precision mediump float;
+    varying vec3 vWorldPos;
+    varying vec3 vNorm;
+    varying vec2 vUv;
+    varying vec3 vCol;
+    uniform sampler2D uTex;
+    uniform float uUseTex;
+    uniform vec3 uSunDir;
+    uniform vec3 uSunCol;
+    uniform vec3 uAmbient;
+    uniform float uGrowIntensity;
+    uniform float uUnlit;
+    uniform float uAlpha;
+
+    void main() {
+      vec3 base = vCol;
+      if (uUseTex > 0.5) {
+        base *= texture2D(uTex, vUv).rgb;
+      }
+
+      if (uUnlit > 1.5) {
+        // Jupiter atmospheric terminator + subtle night limb glow
+        float ndl = dot(normalize(vNorm), normalize(uSunDir));
+        float lit = smoothstep(-0.22, 0.35, ndl);
+        vec3 col = base * (0.10 + 0.95 * lit);
+        gl_FragColor = vec4(col, uAlpha);
+        return;
+      }
+
+      if (uUnlit > 0.5) {
+        gl_FragColor = vec4(base, uAlpha);
+        return;
+      }
+
+      vec3 N = normalize(vNorm);
+      float diff = max(dot(N, normalize(uSunDir)), 0.0);
+
+      // Inside-dome pink/violet hydroponic grow light fill
+      float distDome = length(vWorldPos.xz);
+      float inDome = 1.0 - smoothstep(14.0, 18.5, distDome);
+      float growZone = inDome * (1.0 - smoothstep(2.0, 9.0, vWorldPos.y));
+      vec3 growLight = vec3(0.95, 0.38, 0.78) * (0.38 * uGrowIntensity * growZone);
+
+      // Subtle warm bounce from Jupiter on external icy terrain
+      float jupBounce = max(dot(N, normalize(vec3(0.0, 0.35, -1.0))), 0.0) * 0.14;
+      vec3 jupCol = vec3(0.75, 0.58, 0.45) * jupBounce;
+
+      vec3 lit = base * (uAmbient + uSunCol * diff + growLight + jupCol);
+
+      // Subtle atmospheric haze inside dome / distant depth fade
+      float camDist = length(vWorldPos);
+      float haze = clamp((camDist - 55.0) / 260.0, 0.0, 0.35);
+      lit = mix(lit, vec3(0.05, 0.06, 0.09), haze);
+
+      gl_FragColor = vec4(lit, uAlpha);
+    }
+  `;
+
+  function compileShader(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error(gl.getShaderInfoLog(s));
+    }
+    return s;
+  }
+
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VS_SRC));
+  gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FS_SRC));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  const loc = {
+    aPos: gl.getAttribLocation(prog, 'aPos'),
+    aNorm: gl.getAttribLocation(prog, 'aNorm'),
+    aUv: gl.getAttribLocation(prog, 'aUv'),
+    aCol: gl.getAttribLocation(prog, 'aCol'),
+    uProj: gl.getUniformLocation(prog, 'uProj'),
+    uView: gl.getUniformLocation(prog, 'uView'),
+    uModel: gl.getUniformLocation(prog, 'uModel'),
+    uTex: gl.getUniformLocation(prog, 'uTex'),
+    uUseTex: gl.getUniformLocation(prog, 'uUseTex'),
+    uSunDir: gl.getUniformLocation(prog, 'uSunDir'),
+    uSunCol: gl.getUniformLocation(prog, 'uSunCol'),
+    uAmbient: gl.getUniformLocation(prog, 'uAmbient'),
+    uGrowIntensity: gl.getUniformLocation(prog, 'uGrowIntensity'),
+    uUnlit: gl.getUniformLocation(prog, 'uUnlit'),
+    uAlpha: gl.getUniformLocation(prog, 'uAlpha')
+  };
+
+  gl.enableVertexAttribArray(loc.aPos);
+  gl.enableVertexAttribArray(loc.aNorm);
+  gl.enableVertexAttribArray(loc.aUv);
+  gl.enableVertexAttribArray(loc.aCol);
+
+  // =========================================================================
+  // 3. PROCEDURAL TEXTURES (Jupiter, Floor Grating, Terrain) + NASA LOADER
+  // =========================================================================
+  function makeTextureFromCanvas(c) {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    return tex;
+  }
+
+  function createJupiterTexture() {
+    const c = document.createElement('canvas');
+    c.width = 1024; c.height = 512;
+    const ctx = c.getContext('2d');
+
+    // Latitudinal bands inspired by Juno/Voyager imagery
+    const bands = [
+      [0.00, '#5d5b63'], [0.08, '#8d8074'], [0.16, '#cdb89d'],
+      [0.23, '#9a684a'], [0.30, '#e3d5be'], [0.36, '#a96b45'],
+      [0.43, '#dfd3c0'], [0.49, '#c7a480'], [0.56, '#dfd2bc'],
+      [0.62, '#9f5b3a'], [0.69, '#d8c5a8'], [0.76, '#8f6c54'],
+      [0.85, '#bca891'], [0.93, '#726a68'], [1.00, '#4f4d55']
+    ];
+    const grad = ctx.createLinearGradient(0, 0, 0, c.height);
+    bands.forEach(([stop, col]) => grad.addColorStop(stop, col));
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, c.width, c.height);
+
+    // Turbulent festoons and zonal eddies
+    for (let i = 0; i < 420; i++) {
+      const y = Math.random() * c.height;
+      const x = Math.random() * c.width;
+      const w = 30 + Math.random() * 140;
+      const h = 2 + Math.random() * 8;
+      ctx.fillStyle = Math.random() > 0.5
+        ? `rgba(245, 232, 212, ${0.06 + Math.random() * 0.14})`
+        : `rgba(120, 62, 34, ${0.07 + Math.random() * 0.14})`;
+      ctx.beginPath();
+      ctx.ellipse(x, y, w, h, (Math.random() - 0.5) * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Great Red Spot (Southern Hemisphere ~62% down)
+    const gx = 540, gy = 322;
+    const spotGrad = ctx.createRadialGradient(gx, gy, 4, gx, gy, 44);
+    spotGrad.addColorStop(0, '#c84b2c');
+    spotGrad.addColorStop(0.55, '#b64a2e');
+    spotGrad.addColorStop(0.85, '#d89b72');
+    spotGrad.addColorStop(1, 'rgba(216,155,114,0)');
+    ctx.fillStyle = spotGrad;
+    ctx.beginPath();
+    ctx.ellipse(gx, gy, 46, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Inner swirl ring
+    ctx.strokeStyle = 'rgba(245, 210, 175, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(gx, gy, 28, 13, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    return makeTextureFromCanvas(c);
+  }
+
+  function createGratingTexture() {
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#2c343e';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = '#404b58';
+    ctx.lineWidth = 3;
+    for (let i = 0; i <= 128; i += 16) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 128); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(128, i); ctx.stroke();
+    }
+    ctx.strokeStyle = '#1b2128';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(2, 2, 124, 124);
+    return makeTextureFromCanvas(c);
+  }
+
+  let texJupiter = createJupiterTexture();
+  const texGrating = createGratingTexture();
+
+  // =========================================================================
+  // 4. MESH BUILDERS
+  // =========================================================================
+  function buildMesh(pos, norm, uv, col, idx, mode = gl.TRIANGLES) {
+    function makeVBO(arr) {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+      return b;
+    }
+    const ibo = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+    return {
+      vPos: makeVBO(pos), vNorm: makeVBO(norm), vUv: makeVBO(uv), vCol: makeVBO(col),
+      ibo, count: idx.length, mode
+    };
+  }
+
+  function createBox(w, h, d, col = [1, 1, 1], uvScale = 1) {
+    const hw = w / 2, hh = h / 2, hd = d / 2;
+    const faces = [
+      [[ -hw, -hh,  hd], [  hw, -hh,  hd], [  hw,  hh,  hd], [ -hw,  hh,  hd], [ 0, 0, 1]],
+      [[  hw, -hh, -hd], [ -hw, -hh, -hd], [ -hw,  hh, -hd], [  hw,  hh, -hd], [ 0, 0,-1]],
+      [[ -hw,  hh,  hd], [  hw,  hh,  hd], [  hw,  hh, -hd], [ -hw,  hh, -hd], [ 0, 1, 0]],
+      [[ -hw, -hh, -hd], [  hw, -hh, -hd], [  hw, -hh,  hd], [ -hw, -hh,  hd], [ 0,-1, 0]],
+      [[  hw, -hh,  hd], [  hw, -hh, -hd], [  hw,  hh, -hd], [  hw,  hh,  hd], [ 1, 0, 0]],
+      [[ -hw, -hh, -hd], [ -hw, -hh,  hd], [ -hw,  hh,  hd], [ -hw,  hh, -hd], [-1, 0, 0]]
+    ];
+    const pos = [], norm = [], uv = [], colors = [], idx = [];
+    let v = 0;
+    for (const [p0, p1, p2, p3, n] of faces) {
+      pos.push(...p0, ...p1, ...p2, ...p3);
+      for (let i = 0; i < 4; i++) { norm.push(...n); colors.push(...col); }
+      uv.push(0, 0, uvScale, 0, uvScale, uvScale, 0, uvScale);
+      idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+      v += 4;
+    }
+    return buildMesh(pos, norm, uv, colors, idx);
+  }
+
+  function createSphere(radius, segW, segH, col = [1, 1, 1], maxTheta = Math.PI) {
+    const pos = [], norm = [], uv = [], colors = [], idx = [];
+    for (let i = 0; i <= segH; i++) {
+      const v = i / segH;
+      const theta = v * maxTheta;
+      const st = Math.sin(theta), ct = Math.cos(theta);
+      for (let j = 0; j <= segW; j++) {
+        const u = j / segW;
+        const phi = u * Math.PI * 2;
+        const x = st * Math.sin(phi);
+        const y = ct;
+        const z = st * Math.cos(phi);
+        pos.push(radius * x, radius * y, radius * z);
+        norm.push(x, y, z);
+        uv.push(u, v);
+        colors.push(...col);
+      }
+    }
+    for (let i = 0; i < segH; i++) {
+      for (let j = 0; j < segW; j++) {
+        const a = i * (segW + 1) + j;
+        const b = a + segW + 1;
+        const c = a + 1;
+        const d = b + 1;
+        idx.push(a, b, c, c, b, d);
+      }
+    }
+    return buildMesh(pos, norm, uv, colors, idx);
+  }
+
+  function createGeodesicWire(radius, rings = 8, segs = 24, col = [0.55, 0.65, 0.75]) {
+    const pos = [], norm = [], uv = [], colors = [], idx = [];
+    let v = 0;
+    const pts = [];
+    for (let i = 0; i <= rings; i++) {
+      const theta = (i / rings) * (Math.PI * 0.5);
+      const row = [];
+      for (let j = 0; j <= segs; j++) {
+        const phi = (j / segs) * Math.PI * 2 + (i % 2 ? Math.PI / segs : 0);
+        row.push([
+          radius * Math.sin(theta) * Math.sin(phi),
+          radius * Math.cos(theta),
+          radius * Math.sin(theta) * Math.cos(phi)
+        ]);
+      }
+      pts.push(row);
+    }
+    function addEdge(a, b) {
+      pos.push(...a, ...b);
+      norm.push(0, 1, 0, 0, 1, 0);
+      uv.push(0, 0, 1, 1);
+      colors.push(...col, ...col);
+      idx.push(v, v + 1);
+      v += 2;
+    }
+    for (let i = 0; i < rings; i++) {
+      for (let j = 0; j < segs; j++) {
+        addEdge(pts[i][j], pts[i + 1][j]);
+        addEdge(pts[i + 1][j], pts[i + 1][j + 1]);
+        addEdge(pts[i][j], pts[i + 1][j + 1]);
+      }
+    }
+    return buildMesh(pos, norm, uv, colors, idx, gl.LINES);
+  }
+
+  function createCylinder(rTop, rBot, h, segs = 12, col = [1, 1, 1]) {
+    const pos = [], norm = [], uv = [], colors = [], idx = [];
+    const hh = h / 2;
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const ang = u * Math.PI * 2;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      pos.push(rTop * ca, hh, rTop * sa, rBot * ca, -hh, rBot * sa);
+      norm.push(ca, 0.2, sa, ca, 0.2, sa);
+      uv.push(u, 0, u, 1);
+      colors.push(...col, ...col);
+    }
+    for (let i = 0; i < segs; i++) {
+      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+      idx.push(a, c, b, c, d, b);
+    }
+    return buildMesh(pos, norm, uv, colors, idx);
+  }
+
+  function createTerrain(size = 240, segs = 64) {
+    const pos = [], norm = [], uv = [], colors = [], idx = [];
+    const half = size / 2;
+    function heightAt(x, z) {
+      const r = Math.hypot(x, z);
+      if (r < 19.5) return -0.06;
+      const blend = Math.min(1, (r - 19.5) / 14);
+      let h = Math.sin(x * 0.06) * Math.cos(z * 0.05) * 2.8
+            + Math.sin(x * 0.17 + z * 0.11) * 0.75
+            + Math.max(0, (r - 65) * 0.08);
+      // Craters
+      const c1 = Math.hypot(x + 36, z + 52);
+      if (c1 < 16) h -= Math.cos((c1 / 16) * Math.PI * 0.5) * 2.4;
+      const c2 = Math.hypot(x - 48, z + 42);
+      if (c2 < 12) h -= Math.cos((c2 / 12) * Math.PI * 0.5) * 1.8;
+      return h * blend - 0.06;
+    }
+    for (let i = 0; i <= segs; i++) {
+      for (let j = 0; j <= segs; j++) {
+        const x = (j / segs - 0.5) * size;
+        const z = (i / segs - 0.5) * size;
+        const y = heightAt(x, z);
+        const hx = heightAt(x + 0.8, z) - heightAt(x - 0.8, z);
+        const hz = heightAt(x, z + 0.8) - heightAt(x, z - 0.8);
+        const nLen = Math.hypot(-hx, 1.6, -hz);
+        pos.push(x, y, z);
+        norm.push(-hx / nLen, 1.6 / nLen, -hz / nLen);
+        uv.push(j / segs, i / segs);
+        const ice = Math.min(1, Math.max(0, (y + 1.2) * 0.16));
+        colors.push(0.32 + ice * 0.25, 0.31 + ice * 0.26, 0.33 + ice * 0.30);
+      }
+    }
+    for (let i = 0; i < segs; i++) {
+      for (let j = 0; j < segs; j++) {
+        const a = i * (segs + 1) + j;
+        const b = a + segs + 1;
+        const c = a + 1;
+        const d = b + 1;
+        idx.push(a, b, c, c, b, d);
+      }
+    }
+    return buildMesh(pos, norm, uv, colors, idx);
+  }
+
+  function createStarfield(count = 900) {
+    const pos = [], norm = [], uv = [], col = [], idx = [];
+    for (let i = 0; i < count; i++) {
+      const u = Math.random(), v = Math.random();
+      const theta = 2 * Math.PI * u;
+      const phi = Math.acos(2 * v - 1);
+      const r = 340;
+      pos.push(r * Math.sin(phi) * Math.cos(theta), Math.abs(r * Math.cos(phi)) - 10, r * Math.sin(phi) * Math.sin(theta));
+      norm.push(0, 1, 0);
+      uv.push(0, 0);
+      const b = 0.55 + Math.random() * 0.45;
+      col.push(b, b * (0.94 + Math.random() * 0.06), b * (0.9 + Math.random() * 0.1));
+      idx.push(i);
+    }
+    return buildMesh(pos, norm, uv, col, idx, gl.POINTS);
+  }
+
+  // Reusable primitive meshes
+  const meshes = {
+    jupiter: createSphere(1, 48, 32, [1, 1, 1]),
+    moon: createSphere(1, 16, 12, [0.85, 0.80, 0.65]),
+    domeGlass: createSphere(18, 28, 14, [0.65, 0.84, 0.96], Math.PI * 0.5),
+    domeWire: createGeodesicWire(17.92, 7, 24, [0.46, 0.54, 0.64]),
+    terrain: createTerrain(260, 64),
+    stars: createStarfield(950),
+    walkway: createBox(3.4, 0.12, 29, [0.8, 0.85, 0.9], 6),
+    domeBaseFloor: createCylinder(18.0, 18.0, 0.15, 36, [0.22, 0.25, 0.29]),
+    trayBody: createBox(1.4, 0.72, 3.8, [0.36, 0.40, 0.45]),
+    trayWater: createBox(1.22, 0.06, 3.6, [0.14, 0.48, 0.68]),
+    lightBar: createBox(0.18, 0.08, 3.5, [0.95, 0.42, 0.82]),
+    pole: createCylinder(0.04, 0.04, 2.2, 8, [0.55, 0.6, 0.66]),
+    terminal: createBox(1.1, 1.45, 0.55, [0.28, 0.34, 0.40]),
+    termScreen: createBox(0.86, 0.58, 0.04, [0.25, 0.88, 0.98]),
+    rack: createBox(1.6, 1.9, 0.6, [0.35, 0.38, 0.42]),
+    crate: createBox(0.36, 0.28, 0.36, [0.28, 0.75, 0.52]),
+    obsDeck: createBox(7.2, 0.4, 4.6, [0.30, 0.35, 0.41]),
+    chairSeat: createBox(0.65, 0.12, 0.65, [0.24, 0.30, 0.38]),
+    chairBack: createBox(0.65, 0.7, 0.12, [0.24, 0.30, 0.38]),
+    table: createCylinder(0.38, 0.38, 0.06, 12, [0.45, 0.50, 0.56]),
+    mug: createCylinder(0.07, 0.06, 0.14, 10, [0.92, 0.55, 0.25]),
+    extDome: createSphere(10, 20, 10, [0.55, 0.72, 0.85], Math.PI * 0.5),
+    tunnel: createBox(2.8, 2.4, 24, [0.45, 0.48, 0.52]),
+    tower: createCylinder(0.18, 0.55, 16, 8, [0.52, 0.55, 0.58]),
+    beacon: createSphere(0.35, 8, 6, [1.0, 0.22, 0.20]),
+    shipHull: createBox(2.4, 1.8, 12.0, [0.58, 0.61, 0.65]),
+    shipEngine: createCylinder(0.6, 0.8, 2.0, 8, [0.45, 0.78, 1.0]),
+    leaf: createSphere(0.24, 8, 6, [0.24, 0.74, 0.36]),
+    stem: createCylinder(0.03, 0.04, 0.65, 6, [0.28, 0.60, 0.26]),
+    tomato: createSphere(0.08, 7, 5, [0.95, 0.22, 0.16]),
+    berry: createSphere(0.06, 7, 5, [0.96, 0.18, 0.34]),
+    flower: createSphere(0.05, 6, 4, [0.98, 0.96, 0.85])
+  };
+
+  function drawMesh(mesh, modelMat, { tex = null, unlit = 0, alpha = 1 } = {}) {
+    gl.uniformMatrix4fv(loc.uModel, false, modelMat);
+    gl.uniform1f(loc.uUseTex, tex ? 1.0 : 0.0);
+    gl.uniform1f(loc.uUnlit, unlit);
+    gl.uniform1f(loc.uAlpha, alpha);
+    if (tex) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.uniform1i(loc.uTex, 0);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vPos);
+    gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vNorm);
+    gl.vertexAttribPointer(loc.aNorm, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vUv);
+    gl.vertexAttribPointer(loc.aUv, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vCol);
+    gl.vertexAttribPointer(loc.aCol, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
+    gl.drawElements(mesh.mode, mesh.count, gl.UNSIGNED_SHORT, 0);
+  }
+
+  // =========================================================================
+  // 5. WEB AUDIO AMBIENCE & FEEDBACK
+  // =========================================================================
+  const AudioSys = {
+    ctx: null, muted: false, master: null,
+    init() {
+      if (this.ctx) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.25;
+      this.master.connect(this.ctx.destination);
+
+      // Gentle ventilation + water circulation noise buffer
+      const sr = this.ctx.sampleRate;
+      const buf = this.ctx.createBuffer(1, sr * 3, sr);
+      const data = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < data.length; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.03 * white) / 1.03;
+        data[i] = last * 2.5;
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf; src.loop = true;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 180;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.28;
+      src.connect(lp); lp.connect(g); g.connect(this.master);
+      src.start();
+    },
+    toggleMute() {
+      this.muted = !this.muted;
+      if (this.master) this.master.gain.value = this.muted ? 0 : 0.25;
+      return this.muted;
+    },
+    chime(freq = 520, dur = 0.14) {
+      if (!this.ctx || this.muted) return;
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(freq, this.ctx.currentTime);
+      o.frequency.exponentialRampToValueAtTime(freq * 1.25, this.ctx.currentTime + dur);
+      g.gain.setValueAtTime(0.08, this.ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
+      o.connect(g); g.connect(this.master);
+      o.start(); o.stop(this.ctx.currentTime + dur);
+    }
+  };
+
+  // =========================================================================
+  // 6. GAME STATE, CROPS & OBJECTIVES
+  // =========================================================================
+  const CROPS = {
+    lettuce:    { name: 'Lettuce',    rate: 4.5, waterUse: 1.0, nutUse: 0.7 },
+    tomato:     { name: 'Tomato',     rate: 2.6, waterUse: 1.3, nutUse: 1.1 },
+    strawberry: { name: 'Strawberry', rate: 2.2, waterUse: 1.2, nutUse: 1.5 }
+  };
+
+  const bays = [
+    { id: 'A-01', x: -4.2, z:  6.0, crop: 'lettuce', growth: 68, water: 78, nutrients: 80, health: 96 },
+    { id: 'A-02', x: -4.2, z:  0.0, crop: null,      growth:  0, water: 60, nutrients: 70, health: 100 },
+    { id: 'A-03', x: -4.2, z: -6.0, crop: null,      growth:  0, water: 65, nutrients: 70, health: 100 },
+    { id: 'B-01', x:  4.2, z:  6.0, crop: 'tomato',  growth: 45, water: 72, nutrients: 75, health: 94 },
+    { id: 'B-02', x:  4.2, z:  0.0, crop: null,      growth:  0, water: 62, nutrients: 68, health: 100 },
+    { id: 'B-03', x:  4.2, z: -6.0, crop: 'strawberry', growth: 30, water: 70, nutrients: 66, health: 92 }
+  ];
+
+  const state = {
+    paused: true,
+    inTerminal: false,
+    sitting: false,
+    selectedSlot: 0, // 0:lettuce, 1:tomato, 2:strawberry, 3:water, 4:nutrients
+    harvested: 0,
+    plantedLettuceCount: 0,
+    checkedTerminal: false,
+    wateredCount: 0,
+    realisticJupiter: false,
+    temp: 22,
+    humidity: 65,
+    growLight: 75,
+    irrigation: 35,
+    waterRes: 86,
+    nutRes: 74,
+    time: 0
+  };
+
+  const player = {
+    x: 0, y: 1.72, z: 11.2,
+    yaw: 0, pitch: 0.04,
+    dragging: false, lastMX: 0, lastMY: 0
+  };
+
+  const keys = {};
+
+  // =========================================================================
+  // 7. INPUT & POINTER LOCK
+  // =========================================================================
+  const startOverlay = document.getElementById('start-overlay');
+  const termOverlay = document.getElementById('terminal-overlay');
+  const hudEl = document.getElementById('hud');
+
+  function enterGame() {
+    AudioSys.init();
+    state.paused = false;
+    state.inTerminal = false;
+    startOverlay.classList.add('hidden');
+    termOverlay.classList.add('hidden');
+    hudEl.style.display = 'block';
+    try { canvas.requestPointerLock(); } catch (_) {}
+  }
+
+  function openTerminal() {
+    state.inTerminal = true;
+    state.checkedTerminal = true;
+    termOverlay.classList.remove('hidden');
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    AudioSys.chime(660, 0.12);
+    updateObjectivesUI();
+  }
+
+  function closeTerminal() {
+    state.inTerminal = false;
+    termOverlay.classList.add('hidden');
+    try { canvas.requestPointerLock(); } catch (_) {}
+    AudioSys.chime(440, 0.1);
+  }
+
+  document.getElementById('btn-enter').onclick = enterGame;
+  document.getElementById('btn-close-term').onclick = closeTerminal;
+  document.getElementById('btn-mute-start').onclick = (e) => {
+    const m = AudioSys.toggleMute();
+    e.target.textContent = `Audio: ${m ? 'Off' : 'On'}`;
+  };
+
+  document.addEventListener('pointerlockchange', () => {
+    // Allow smooth fallback drag-look even if pointer lock is exited
+  });
+
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    keys[k] = true;
+
+    if (k === 'escape') {
+      if (state.inTerminal) { closeTerminal(); return; }
+      state.paused = !state.paused;
+      startOverlay.classList.toggle('hidden', !state.paused);
+      if (state.paused && document.pointerLockElement === canvas) document.exitPointerLock();
+      return;
+    }
+    if (state.paused || state.inTerminal) return;
+
+    if (k >= '1' && k <= '5') selectSlot(Number(k) - 1);
+    if (k === 'e') handleInteract();
+    if (k === 'v') toggleJupiterScale();
+    if (k === 'm') {
+      const m = AudioSys.toggleMute();
+      showToast(m ? 'Audio Muted' : 'Audio Enabled');
+    }
+  });
+
+  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (state.paused || state.inTerminal) return;
+    if (document.pointerLockElement !== canvas) {
+      player.dragging = true;
+      player.lastMX = e.clientX;
+      player.lastMY = e.clientY;
+    }
+    if (e.button === 0) handleUseTool();
+  });
+
+  window.addEventListener('mouseup', () => { player.dragging = false; });
+
+  window.addEventListener('mousemove', (e) => {
+    if (state.paused || state.inTerminal) return;
+    const sens = 0.0023;
+    if (document.pointerLockElement === canvas) {
+      player.yaw += e.movementX * sens;
+      player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - e.movementY * sens));
+    } else if (player.dragging) {
+      const dx = e.clientX - player.lastMX;
+      const dy = e.clientY - player.lastMY;
+      player.lastMX = e.clientX;
+      player.lastMY = e.clientY;
+      player.yaw += dx * sens;
+      player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - dy * sens));
+    }
+  });
+
+  function selectSlot(idx) {
+    state.selectedSlot = idx;
+    document.querySelectorAll('.slot').forEach((el, i) => {
+      el.classList.toggle('selected', i === idx);
+    });
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+
+  function toggleJupiterScale() {
+    state.realisticJupiter = !state.realisticJupiter;
+    const label = state.realisticJupiter ? 'Scientific (~7.6°)' : 'Cinematic';
+    document.getElementById('hud-scale').textContent = state.realisticJupiter ? 'Scientific' : 'Cinematic';
+    document.getElementById('t-jup').textContent = label;
+    showToast(`Jupiter Viewport: ${label}`);
+    AudioSys.chime(580, 0.12);
+  }
+
+  // Terminal sliders & NASA texture loaders
+  function bindSlider(id, labelId, key, suffix) {
+    const sl = document.getElementById(id);
+    sl.addEventListener('input', () => {
+      state[key] = Number(sl.value);
+      document.getElementById(labelId).textContent = `${state[key]}${suffix}`;
+      document.getElementById('hud-temp').textContent = `${state.temp}°C`;
+      document.getElementById('hud-hum').textContent = `${state.humidity}%`;
+    });
+  }
+  bindSlider('sl-temp', 'val-temp', 'temp', '°C');
+  bindSlider('sl-hum', 'val-hum', 'humidity', '%');
+  bindSlider('sl-light', 'val-light', 'growLight', '%');
+  bindSlider('sl-irr', 'val-irr', 'irrigation', '%');
+  document.getElementById('btn-scale').onclick = toggleJupiterScale;
+
+  function applyImageAsJupiterTexture(img) {
+    const c = document.createElement('canvas');
+    c.width = 1024; c.height = 512;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    texJupiter = makeTextureFromCanvas(c);
+    showToast('NASA Jupiter texture applied!');
+    AudioSys.chime(760, 0.18);
+  }
+
+  document.getElementById('nasa-file').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const img = new Image();
+    img.onload = () => applyImageAsJupiterTexture(img);
+    img.src = URL.createObjectURL(file);
+  });
+
+  document.getElementById('btn-nasa-api').addEventListener('click', async () => {
+    showToast('Querying NASA Image Library...');
+    try {
+      const res = await fetch('https://images-api.nasa.gov/search?q=jupiter%20cylindrical%20map&media_type=image');
+      const data = await res.json();
+      const item = data?.collection?.items?.find(it => it.links?.[0]?.href);
+      if (!item) throw new Error('No image found');
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try { applyImageAsJupiterTexture(img); }
+        catch { showToast('CORS blocked image — use "Load NASA Jupiter Map" file picker.'); }
+      };
+      img.onerror = () => showToast('Could not load remote NASA image; keeping built-in map.');
+      img.src = item.links[0].href;
+    } catch {
+      showToast('Offline or API blocked — keeping built-in Juno-style texture.');
+    }
+  });
+
+  // =========================================================================
+  // 8. INTERACTION & TARGETING
+  // =========================================================================
+  function getLookTarget() {
+    const fx = Math.cos(player.pitch) * Math.sin(player.yaw);
+    const fy = Math.sin(player.pitch);
+    const fz = -Math.cos(player.pitch) * Math.cos(player.yaw);
+
+    let best = null;
+    let bestDist = 4.2;
+
+    function testPoint(x, y, z, radius, obj) {
+      const dx = x - player.x, dy = y - player.y, dz = z - player.z;
+      const proj = dx * fx + dy * fy + dz * fz;
+      if (proj < 0.2 || proj > bestDist) return;
+      const perpSq = dx * dx + dy * dy + dz * dz - proj * proj;
+      if (perpSq < radius * radius) {
+        bestDist = proj;
+        best = obj;
+      }
+    }
+
+    for (const bay of bays) {
+      testPoint(bay.x, 0.9, bay.z, 1.45, { type: 'bay', bay });
+    }
+    testPoint(-2.2, 1.15, 9.6, 1.15, { type: 'terminal' });
+    testPoint(0.9, 0.9, -14.5, 1.25, { type: 'chair' });
+    return best;
+  }
+
+  function handleInteract() {
+    if (state.sitting) {
+      state.sitting = false;
+      player.y = 1.72;
+      player.z = -13.2;
+      showToast('Stood up from observation chair');
+      return;
+    }
+    const target = getLookTarget();
+    if (!target) return;
+
+    if (target.type === 'terminal') { openTerminal(); return; }
+    if (target.type === 'chair') {
+      state.sitting = true;
+      player.x = 0.9; player.y = 1.38; player.z = -14.5;
+      player.yaw = -0.05; player.pitch = 0.16;
+      showToast('Observation Deck — Press E to stand');
+      AudioSys.chime(500, 0.14);
+      return;
+    }
+    if (target.type === 'bay') {
+      const b = target.bay;
+      if (b.crop && b.growth >= 100) {
+        harvestBay(b);
+      } else {
+        handleUseTool(b);
+      }
+    }
+  }
+
+  function handleUseTool(explicitBay = null) {
+    const bay = explicitBay || (getLookTarget()?.type === 'bay' ? getLookTarget().bay : null);
+    if (!bay) return;
+
+    const slot = state.selectedSlot;
+    if (slot <= 2) {
+      const seedTypes = ['lettuce', 'tomato', 'strawberry'];
+      const chosen = seedTypes[slot];
+      if (bay.crop) {
+        if (bay.growth >= 100) harvestBay(bay);
+        else showToast(`Bay ${bay.id} already growing ${CROPS[bay.crop].name}`);
+        return;
+      }
+      bay.crop = chosen;
+      bay.growth = 4;
+      bay.health = 95;
+      if (chosen === 'lettuce') state.plantedLettuceCount++;
+      showToast(`Planted ${CROPS[chosen].name} in Bay ${bay.id}`);
+      AudioSys.chime(620, 0.11);
+      updateObjectivesUI();
+    } else if (slot === 3) {
+      bay.water = Math.min(100, bay.water + 30);
+      state.waterRes = Math.max(5, state.waterRes - 1.5);
+      state.wateredCount++;
+      showToast(`Irrigated Bay ${bay.id} (${Math.round(bay.water)}%)`);
+      AudioSys.chime(410, 0.12);
+      updateObjectivesUI();
+    } else if (slot === 4) {
+      bay.nutrients = Math.min(100, bay.nutrients + 30);
+      state.nutRes = Math.max(5, state.nutRes - 1.5);
+      showToast(`Added Nutrients to Bay ${bay.id} (${Math.round(bay.nutrients)}%)`);
+      AudioSys.chime(480, 0.12);
+    }
+  }
+
+  function harvestBay(bay) {
+    const cname = CROPS[bay.crop].name;
+    state.harvested++;
+    bay.crop = null;
+    bay.growth = 0;
+    document.getElementById('hud-harvest').textContent = state.harvested;
+    showToast(`Harvested ${cname} from Bay ${bay.id}!`);
+    AudioSys.chime(880, 0.22);
+    updateObjectivesUI();
+  }
+
+  function updateObjectivesUI() {
+    const list = [
+      { done: state.checkedTerminal, text: 'Check the Environmental Terminal (E)' },
+      { done: state.plantedLettuceCount >= 3, text: `Plant 3 Lettuce crops (${Math.min(3, state.plantedLettuceCount)}/3)` },
+      { done: state.wateredCount >= 1, text: 'Irrigate a hydroponic bay (Tool 4)' },
+      { done: state.harvested >= 1, text: 'Harvest your first mature crop' }
+    ];
+    const allDone = list.every(o => o.done);
+    const el = document.getElementById('obj-list');
+    el.innerHTML = list.map(o =>
+      `<div class="obj-item ${o.done ? 'done' : ''}"><span>${o.done ? '✓' : '○'}</span><span>${o.text}</span></div>`
+    ).join('') + (allDone ? `<div style="margin-top:6px;color:var(--green)">Free-Play Sanctuary Mode Active</div>` : '');
+  }
+  updateObjectivesUI();
+
+  // =========================================================================
+  // 9. SIMULATION LOOP & RENDERING
+  // =========================================================================
+  function updateSimulation(dt) {
+    state.time += dt;
+
+    // Player walking
+    if (!state.paused && !state.inTerminal && !state.sitting) {
+      let mx = 0, mz = 0;
+      if (keys['w'] || keys['arrowup']) mz += 1;
+      if (keys['s'] || keys['arrowdown']) mz -= 1;
+      if (keys['a'] || keys['arrowleft']) mx -= 1;
+      if (keys['d'] || keys['arrowright']) mx += 1;
+
+      if (mx || mz) {
+        const len = Math.hypot(mx, mz);
+        mx /= len; mz /= len;
+        const speed = (keys['shift'] ? 5.8 : 3.4) * dt;
+        const fx = Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+        const rx = Math.cos(player.yaw), rz = Math.sin(player.yaw);
+
+        const nx = player.x + (fx * mz + rx * mx) * speed;
+        const nz = player.z + (fz * mz + rz * mx) * speed;
+        // Keep inside dome radius (16.4m)
+        if (Math.hypot(nx, nz) < 16.4) {
+          player.x = nx; player.z = nz;
+        }
+        // Step up onto observation deck
+        const onDeck = Math.abs(player.x) < 3.5 && player.z < -12.0;
+        player.y = onDeck ? 2.12 : 1.72;
+      }
+    }
+
+    // Plant growth simulation
+    const tempFactor = 1 - Math.abs(state.temp - 22) * 0.04;
+    const lightFactor = 0.4 + (state.growLight / 100) * 0.85;
+
+    for (const b of bays) {
+      if (state.irrigation > 0) {
+        b.water = Math.min(100, b.water + (state.irrigation / 100) * 1.4 * dt);
+      }
+      if (!b.crop) continue;
+      const spec = CROPS[b.crop];
+      b.water = Math.max(0, b.water - spec.waterUse * 0.35 * dt);
+      b.nutrients = Math.max(0, b.nutrients - spec.nutUse * 0.25 * dt);
+
+      const hydroFactor = (b.water > 15 && b.nutrients > 15) ? 1.0 : 0.25;
+      if (b.growth < 100) {
+        b.growth = Math.min(100, b.growth + spec.rate * tempFactor * lightFactor * hydroFactor * dt);
+      }
+      const targetHealth = (b.water > 20 && b.nutrients > 20) ? 100 : 62;
+      b.health += (targetHealth - b.health) * 0.5 * dt;
+    }
+
+    // HUD updates
+    const target = !state.paused && !state.inTerminal ? getLookTarget() : null;
+    const ch = document.getElementById('crosshair');
+    const hint = document.getElementById('prompt-hint');
+    const card = document.getElementById('inspect-card');
+    ch.classList.toggle('active', !!target);
+
+    if (target?.type === 'bay') {
+      const b = target.bay;
+      card.style.display = 'block';
+      document.getElementById('bay-title').textContent = `HYDROPONIC BAY ${b.id}`;
+      if (b.crop) {
+        const g = Math.round(b.growth);
+        document.getElementById('bay-body').innerHTML = `
+          <div class="row"><span>Plant</span><strong>${CROPS[b.crop].name}</strong></div>
+          <div class="row"><span>Growth</span><strong>${g}%</strong></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:${g}%;background:var(--green)"></div></div>
+          <div class="row"><span>Water</span><strong>${Math.round(b.water)}%</strong></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:${b.water}%"></div></div>
+          <div class="row"><span>Nutrients</span><strong>${Math.round(b.nutrients)}%</strong></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:${b.nutrients}%;background:var(--amber)"></div></div>
+          <div class="row"><span>Health</span><strong>${Math.round(b.health)}%</strong></div>
+        `;
+        hint.textContent = g >= 100 ? '[E] Harvest Crop' : '[Click] Use Selected Tool';
+      } else {
+        document.getElementById('bay-body').innerHTML = `<div style="color:var(--muted)">Empty Hydroponic Tray<br>Select Seed (1–3) &amp; Click to plant.</div>`;
+        hint.textContent = '[Click] Plant Selected Seed';
+      }
+      hint.style.display = 'block';
+    } else if (target?.type === 'terminal') {
+      card.style.display = 'none';
+      hint.textContent = '[E] Open Environmental Terminal';
+      hint.style.display = 'block';
+    } else if (target?.type === 'chair') {
+      card.style.display = 'none';
+      hint.textContent = state.sitting ? '[E] Stand Up' : '[E] Sit & Watch Jupiter';
+      hint.style.display = 'block';
+    } else {
+      card.style.display = 'none';
+      hint.style.display = state.sitting ? 'block' : 'none';
+      if (state.sitting) hint.textContent = '[E] Stand Up';
+    }
+
+    if (state.inTerminal) {
+      document.getElementById('t-res').textContent = `${Math.round(state.waterRes)}% · ${Math.round(state.nutRes)}%`;
+    }
+  }
+
+  function render() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.floor(canvas.clientWidth * dpr);
+    const h = Math.floor(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w; canvas.height = h;
+    }
+
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0.012, 0.018, 0.032, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+
+    const proj = mat4Perspective(Math.PI / 3, w / h, 0.1, 600);
+    const fx = Math.cos(player.pitch) * Math.sin(player.yaw);
+    const fy = Math.sin(player.pitch);
+    const fz = -Math.cos(player.pitch) * Math.cos(player.yaw);
+    const view = mat4LookAt(
+      [player.x, player.y, player.z],
+      [player.x + fx, player.y + fy, player.z + fz],
+      [0, 1, 0]
+    );
+
+    gl.uniformMatrix4fv(loc.uProj, false, proj);
+    gl.uniformMatrix4fv(loc.uView, false, view);
+
+    // Slow dynamic Jovian orbital sunlight angle
+    const sunAngle = state.time * 0.015;
+    const sunDir = [Math.cos(sunAngle) * 0.75, 0.48, Math.sin(sunAngle) * 0.45];
+    const dayWarmth = 0.65 + 0.35 * Math.sin(sunAngle * 0.7);
+    gl.uniform3fv(loc.uSunDir, sunDir);
+    gl.uniform3f(loc.uSunCol, 0.98 * dayWarmth, 0.95 * dayWarmth, 0.90 * dayWarmth);
+    gl.uniform3f(loc.uAmbient, 0.22, 0.24, 0.28);
+    gl.uniform1f(loc.uGrowIntensity, state.growLight / 100);
+
+    // 1. Stars (no depth write)
+    gl.depthMask(false);
+    drawMesh(meshes.stars, mat4Model(player.x, 0, player.z, 0, state.time * 0.002, 0, 1, 1, 1), { unlit: 1 });
+
+    // 2. Jupiter & Galilean Moons
+    const jScale = state.realisticJupiter ? 16 : 56;
+    const jDist = state.realisticJupiter ? -240 : -215;
+    const jHeight = state.realisticJupiter ? 34 : 52;
+    drawMesh(
+      meshes.jupiter,
+      mat4Model(-18, jHeight, jDist, 0.06, state.time * 0.012, 0.05, jScale, jScale * 0.935, jScale),
+      { tex: texJupiter, unlit: 2 }
+    );
+    // Io & Europa dots
+    drawMesh(meshes.moon, mat4Model(58, jHeight + 8, jDist + 10, 0, 0, 0, 1.4, 1.4, 1.4), { unlit: 2 });
+    drawMesh(meshes.moon, mat4Model(-82, jHeight - 12, jDist + 5, 0, 0, 0, 1.1, 1.1, 1.1), { unlit: 2 });
+    gl.depthMask(true);
+
+    // 3. Ganymede Terrain & External Industrial Infrastructure
+    drawMesh(meshes.terrain, mat4Identity());
+    drawMesh(meshes.extDome, mat4Model(-48, -0.5, -62, 0, 0, 0, 1, 1, 1));
+    drawMesh(meshes.extDome, mat4Model(52, -0.5, -78, 0, 0, 0, 1.2, 1.2, 1.2));
+    drawMesh(meshes.tunnel, mat4Model(-26, 1.1, -35, 0, 0.65, 0, 1, 1, 1));
+    drawMesh(meshes.tower, mat4Model(34, 7.5, -44, 0, 0, 0, 1, 1, 1));
+    if (Math.sin(state.time * 3.0) > 0.2) {
+      drawMesh(meshes.beacon, mat4Model(34, 15.8, -44, 0, 0, 0, 1, 1, 1), { unlit: 1 });
+    }
+
+    // Distant orbital freighters gliding past Jupiter
+    for (let i = 0; i < 2; i++) {
+      const sx = ((state.time * (2.2 + i * 1.1) + i * 95) % 240) - 120;
+      const sy = 56 + i * 18;
+      const sz = -135 - i * 25;
+      drawMesh(meshes.shipHull, mat4Model(sx, sy, sz, 0, Math.PI * 0.5, 0, 1, 1, 1));
+      drawMesh(meshes.shipEngine, mat4Model(sx - 7, sy, sz, 0, 0, Math.PI * 0.5, 1, 1, 1), { unlit: 1 });
+    }
+
+    // 4. Greenhouse Floor, Walkways, Terminal, Storage & Observation Deck
+    drawMesh(meshes.domeBaseFloor, mat4Model(0, -0.08, 0, 0, 0, 0, 1, 1, 1));
+    drawMesh(meshes.walkway, mat4Model(0, 0.04, 0, 0, 0, 0, 1, 1, 1), { tex: texGrating });
+
+    // Environmental Terminal
+    drawMesh(meshes.terminal, mat4Model(-2.2, 0.72, 9.6, 0, 0.35, 0, 1, 1, 1));
+    drawMesh(meshes.termScreen, mat4Model(-2.07, 1.12, 9.86, -0.25, 0.35, 0, 1, 1, 1), { unlit: 1 });
+
+    // Storage Rack & Seed Crates
+    drawMesh(meshes.rack, mat4Model(2.6, 0.95, 9.6, 0, -0.35, 0, 1, 1, 1));
+    drawMesh(meshes.crate, mat4Model(2.4, 1.1, 9.5, 0, -0.35, 0, 1, 1, 1));
+
+    // Observation Platform, Chair & Coffee Cup
+    drawMesh(meshes.obsDeck, mat4Model(0, 0.2, -14.2, 0, 0, 0, 1, 1, 1));
+    drawMesh(meshes.chairSeat, mat4Model(0.9, 0.85, -14.5, 0, -0.1, 0, 1, 1, 1));
+    drawMesh(meshes.chairBack, mat4Model(0.92, 1.22, -14.2, 0, -0.1, 0, 1, 1, 1));
+    drawMesh(meshes.table, mat4Model(-0.35, 0.96, -14.6, 0, 0, 0, 1, 1, 1));
+    drawMesh(meshes.mug, mat4Model(-0.35, 1.06, -14.6, 0, 0, 0, 1, 1, 1));
+
+    // 5. Hydroponic Bays, Grow Lights & Dynamic Plants
+    for (const b of bays) {
+      drawMesh(meshes.trayBody, mat4Model(b.x, 0.36, b.z, 0, 0, 0, 1, 1, 1));
+      drawMesh(meshes.trayWater, mat4Model(b.x, 0.72, b.z, 0, 0, 0, 1, 1, 1));
+      drawMesh(meshes.pole, mat4Model(b.x, 1.45, b.z - 1.65, 0, 0, 0, 1, 1, 1));
+      drawMesh(meshes.pole, mat4Model(b.x, 1.45, b.z + 1.65, 0, 0, 0, 1, 1, 1));
+      drawMesh(meshes.lightBar, mat4Model(b.x, 2.55, b.z, 0, 0, 0, 1, 1, 1), {
+        unlit: state.growLight > 25 ? 1 : 0
+      });
+
+      if (b.crop) {
+        const g = Math.max(0.12, b.growth / 100);
+        const sway = Math.sin(state.time * 1.8 + b.z) * 0.03 * g;
+        for (let p = -1.35; p <= 1.35; p += 0.675) {
+          const px = b.x + (p % 2 === 0 ? 0.16 : -0.16);
+          const pz = b.z + p;
+          if (b.crop === 'lettuce') {
+            const sc = 0.35 + g * 1.15;
+            drawMesh(meshes.leaf, mat4Model(px, 0.78 + sc * 0.12, pz, sway, p, 0, sc * 1.2, sc * 0.75, sc * 1.2));
+          } else if (b.crop === 'tomato') {
+            const sh = 0.3 + g * 1.2;
+            drawMesh(meshes.stem, mat4Model(px, 0.74 + sh * 0.3, pz, sway, 0, 0, 1, sh, 1));
+            drawMesh(meshes.leaf, mat4Model(px, 0.85 + sh * 0.52, pz, sway, p, 0, 0.7 + g * 0.7, 0.7 + g * 0.7, 0.7 + g * 0.7));
+            if (g > 0.75) {
+              drawMesh(meshes.tomato, mat4Model(px + 0.14, 0.85 + sh * 0.35, pz + 0.1, 0, 0, 0, 1, 1, 1));
+              drawMesh(meshes.tomato, mat4Model(px - 0.12, 0.85 + sh * 0.48, pz - 0.08, 0, 0, 0, 1, 1, 1));
+            }
+          } else if (b.crop === 'strawberry') {
+            const sc = 0.4 + g * 0.9;
+            drawMesh(meshes.leaf, mat4Model(px, 0.80 + sc * 0.1, pz, sway, p, 0, sc * 1.1, sc * 0.65, sc * 1.1));
+            if (g > 0.45 && g < 0.8) {
+              drawMesh(meshes.flower, mat4Model(px + 0.1, 0.95, pz + 0.1, 0, 0, 0, 1, 1, 1));
+            }
+            if (g >= 0.8) {
+              drawMesh(meshes.berry, mat4Model(px + 0.14, 0.88, pz + 0.12, 0, 0, 0, 1, 1, 1));
+              drawMesh(meshes.berry, mat4Model(px - 0.14, 0.88, pz - 0.10, 0, 0, 0, 1, 1, 1));
+            }
+          }
+        }
+      }
+    }
+
+    // 6. Geodesic Dome Struts & Transparent Glass Panels (Rendered Last)
+    drawMesh(meshes.domeWire, mat4Identity());
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.disable(gl.CULL_FACE);
+    gl.depthMask(false);
+    drawMesh(meshes.domeGlass, mat4Identity(), { alpha: 0.13 });
+    gl.depthMask(true);
+    gl.enable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+  }
+
+  let lastTime = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    updateSimulation(dt);
+    render();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
